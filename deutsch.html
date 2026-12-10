@@ -1,0 +1,1366 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DEUTSCH</title>
+  <style>
+    body {
+      box-sizing: border-box;
+      height: 100vh;
+      height: 100dvh;
+      margin: 0;
+      padding: 8px;
+      display: grid;
+      grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+      gap: 0.75rem;
+    }
+    main {
+      overflow: auto;
+    }
+    [data-part="S"] { --frame-color: #245ba0; }
+    [data-part="V"] { --frame-color: #a14a12; }
+    [data-part="O"] { --frame-color: #216c49; }
+    [data-part="Prädikativ"] { --frame-color: #78429b; }
+    [data-part]:not([hidden]) {
+      display: inline-block;
+      vertical-align: middle;
+      box-sizing: border-box;
+      max-inline-size: 100%;
+      margin: 2px;
+      padding: 3px 5px;
+      border: 2px solid var(--frame-color);
+      border-radius: 4px;
+    }
+    [data-part]::before {
+      content: attr(data-part);
+      color: var(--frame-color);
+      font: bold 0.8rem system-ui, sans-serif;
+      margin-inline-end: 0.25em;
+    }
+    #preview {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      max-height: 45vh;
+      max-height: 45dvh;
+      padding: 0.75rem;
+      font: inherit;
+      line-height: 1.5;
+      resize: vertical;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>DEUTSCH</h1>
+    <div id="sentences"></div>
+    <button id="add" type="button" aria-label="新增一行">＋</button>
+  </main>
+  <textarea id="preview" rows="7" readonly lang="de" aria-label="組合出的德文"></textarea>
+
+  <script>
+    const nounSubjects = ['Das Auto', 'der Vater', 'die Mutter', 'das Kind', 'die Kinder', 'der Kaffee', 'die Hobbys'];
+    const subjects = ['ich', 'du', 'er', 'sie', 'es', 'wir', 'ihr', { value: 'sie:plural', label: 'sie (Plural)' }, 'Sie', 'das', ...nounSubjects];
+    const separableVerbs = {
+      anfangen: { stem: 'fangen', prefix: 'an', participle: 'angefangen', auxiliary: 'haben' },
+      anrufen: { stem: 'rufen', prefix: 'an', participle: 'angerufen', auxiliary: 'haben' },
+      anmachen: { stem: 'machen', prefix: 'an', participle: 'angemacht', auxiliary: 'haben' },
+      ausmachen: { stem: 'machen', prefix: 'aus', participle: 'ausgemacht', auxiliary: 'haben' },
+      aufmachen: { stem: 'machen', prefix: 'auf', participle: 'aufgemacht', auxiliary: 'haben' },
+      zumachen: { stem: 'machen', prefix: 'zu', participle: 'zugemacht', auxiliary: 'haben' },
+      einsteigen: { stem: 'steigen', prefix: 'ein', participle: 'eingestiegen', auxiliary: 'sein', intransitive: true },
+      aussteigen: { stem: 'steigen', prefix: 'aus', participle: 'ausgestiegen', auxiliary: 'sein', intransitive: true },
+      umsteigen: { stem: 'steigen', prefix: 'um', participle: 'umgestiegen', auxiliary: 'sein', intransitive: true },
+      anziehen: { stem: 'ziehen', prefix: 'an', participle: 'angezogen', auxiliary: 'haben' },
+      // Without a reflexive pronoun, umziehen models moving house.
+      ausziehen: { stem: 'ziehen', prefix: 'aus', participle: 'ausgezogen', auxiliary: 'haben' },
+      umziehen: { stem: 'ziehen', prefix: 'um', participle: 'umgezogen', auxiliary: 'sein', intransitive: true }
+    };
+    const dativeOnlyVerbs = ['gefallen', 'gehören'];
+    const reflexiveClothingVerbs = ['anziehen', 'ausziehen', 'umziehen'];
+    const clothingObjects = ['das', 'die Jacke'];
+    const reflexivePronouns = {
+      Akkusativ: ['mich', 'dich', 'sich', 'uns', 'euch', 'sich'],
+      Dativ: ['mir', 'dir', 'sich', 'uns', 'euch', 'sich']
+    };
+    const lexicalVerbs = ['wissen', 'trinken', 'schicken', 'schenken', 'reparieren', 'arbeiten', 'vergessen', 'sein', 'sprechen', 'kommen', 'wohnen', ...dativeOnlyVerbs, ...Object.keys(separableVerbs)];
+    const verbStems = [...new Set(lexicalVerbs.map(verb => separableVerbs[verb]?.stem || verb))];
+    const prefixFamilies = { fangen: ['an'], rufen: ['an'], machen: ['an', 'aus', 'auf', 'zu'], steigen: ['ein', 'aus', 'um'], ziehen: ['an', 'aus', 'um'] };
+    const zuInfinitiveGovernors = ['anfangen', 'vergessen'];
+    const dativeVerbs = [
+      ...dativeOnlyVerbs, 'schenken', 'schicken', 'anziehen', 'ausziehen', 'reparieren',
+      'aufmachen', 'zumachen', 'anmachen', 'ausmachen'
+    ];
+    const modalVerbs = ['dürfen', 'können', 'mögen', 'müssen', 'sollen', 'wollen'];
+    const baseParticiples = { wissen: 'gewusst', trinken: 'getrunken', schicken: 'geschickt', schenken: 'geschenkt', reparieren: 'repariert', arbeiten: 'gearbeitet', vergessen: 'vergessen', sein: 'gewesen', sprechen: 'gesprochen', kommen: 'gekommen', wohnen: 'gewohnt', gefallen: 'gefallen', gehören: 'gehört' };
+    // Forms are ordered: ich, du, er/sie/es, wir, ihr, sie/Sie.
+    const verbForms = {
+      sprechen: {
+        present: ['spreche', 'sprichst', 'spricht', 'sprechen', 'sprecht', 'sprechen'],
+        past: ['sprach', 'sprachst', 'sprach', 'sprachen', 'spracht', 'sprachen'],
+        subjunctive: ['spräche', 'sprächest', 'spräche', 'sprächen', 'sprächet', 'sprächen']
+      },
+      kommen: {
+        present: ['komme', 'kommst', 'kommt', 'kommen', 'kommt', 'kommen'],
+        past: ['kam', 'kamst', 'kam', 'kamen', 'kamt', 'kamen'],
+        subjunctive: ['käme', 'kämest', 'käme', 'kämen', 'kämet', 'kämen']
+      },
+      wohnen: {
+        present: ['wohne', 'wohnst', 'wohnt', 'wohnen', 'wohnt', 'wohnen'],
+        past: ['wohnte', 'wohntest', 'wohnte', 'wohnten', 'wohntet', 'wohnten'],
+        subjunctive: ['wohnte', 'wohntest', 'wohnte', 'wohnten', 'wohntet', 'wohnten']
+      },
+      fangen: {
+        present: ['fange', 'fängst', 'fängt', 'fangen', 'fangt', 'fangen'],
+        past: ['fing', 'fingst', 'fing', 'fingen', 'fingt', 'fingen'],
+        subjunctive: ['finge', 'fingest', 'finge', 'fingen', 'finget', 'fingen']
+      },
+      rufen: {
+        present: ['rufe', 'rufst', 'ruft', 'rufen', 'ruft', 'rufen'],
+        past: ['rief', 'riefst', 'rief', 'riefen', 'rieft', 'riefen'],
+        subjunctive: ['riefe', 'riefest', 'riefe', 'riefen', 'riefet', 'riefen']
+      },
+      arbeiten: {
+        present: ['arbeite', 'arbeitest', 'arbeitet', 'arbeiten', 'arbeitet', 'arbeiten'],
+        past: ['arbeitete', 'arbeitetest', 'arbeitete', 'arbeiteten', 'arbeitetet', 'arbeiteten'],
+        subjunctive: ['arbeitete', 'arbeitetest', 'arbeitete', 'arbeiteten', 'arbeitetet', 'arbeiteten']
+      },
+      vergessen: {
+        present: ['vergesse', 'vergisst', 'vergisst', 'vergessen', 'vergesst', 'vergessen'],
+        past: ['vergaß', 'vergaßest', 'vergaß', 'vergaßen', 'vergaßt', 'vergaßen'],
+        subjunctive: ['vergäße', 'vergäßest', 'vergäße', 'vergäßen', 'vergäßet', 'vergäßen']
+      },
+      machen: {
+        present: ['mache', 'machst', 'macht', 'machen', 'macht', 'machen'],
+        past: ['machte', 'machtest', 'machte', 'machten', 'machtet', 'machten'],
+        subjunctive: ['machte', 'machtest', 'machte', 'machten', 'machtet', 'machten']
+      },
+      steigen: {
+        present: ['steige', 'steigst', 'steigt', 'steigen', 'steigt', 'steigen'],
+        past: ['stieg', 'stiegst', 'stieg', 'stiegen', 'stiegt', 'stiegen'],
+        subjunctive: ['stiege', 'stiegest', 'stiege', 'stiegen', 'stieget', 'stiegen']
+      },
+      ziehen: {
+        present: ['ziehe', 'ziehst', 'zieht', 'ziehen', 'zieht', 'ziehen'],
+        past: ['zog', 'zogst', 'zog', 'zogen', 'zogt', 'zogen'],
+        subjunctive: ['zöge', 'zögest', 'zöge', 'zögen', 'zöget', 'zögen']
+      },
+      wissen: {
+        present: ['weiß', 'weißt', 'weiß', 'wissen', 'wisst', 'wissen'],
+        past: ['wusste', 'wusstest', 'wusste', 'wussten', 'wusstet', 'wussten'],
+        subjunctive: ['wüsste', 'wüsstest', 'wüsste', 'wüssten', 'wüsstet', 'wüssten']
+      },
+      trinken: {
+        present: ['trinke', 'trinkst', 'trinkt', 'trinken', 'trinkt', 'trinken'],
+        past: ['trank', 'trankst', 'trank', 'tranken', 'trankt', 'tranken'],
+        subjunctive: ['tränke', 'tränkest', 'tränke', 'tränken', 'tränket', 'tränken']
+      },
+      schicken: {
+        present: ['schicke', 'schickst', 'schickt', 'schicken', 'schickt', 'schicken'],
+        past: ['schickte', 'schicktest', 'schickte', 'schickten', 'schicktet', 'schickten'],
+        subjunctive: ['schickte', 'schicktest', 'schickte', 'schickten', 'schicktet', 'schickten']
+      },
+      schenken: {
+        present: ['schenke', 'schenkst', 'schenkt', 'schenken', 'schenkt', 'schenken'],
+        past: ['schenkte', 'schenktest', 'schenkte', 'schenkten', 'schenktet', 'schenkten'],
+        subjunctive: ['schenkte', 'schenktest', 'schenkte', 'schenkten', 'schenktet', 'schenkten']
+      },
+      gefallen: {
+        present: ['gefalle', 'gefällst', 'gefällt', 'gefallen', 'gefallt', 'gefallen'],
+        past: ['gefiel', 'gefielst', 'gefiel', 'gefielen', 'gefielt', 'gefielen'],
+        subjunctive: ['gefiele', 'gefielest', 'gefiele', 'gefielen', 'gefielet', 'gefielen']
+      },
+      gehören: {
+        present: ['gehöre', 'gehörst', 'gehört', 'gehören', 'gehört', 'gehören'],
+        past: ['gehörte', 'gehörtest', 'gehörte', 'gehörten', 'gehörtet', 'gehörten'],
+        subjunctive: ['gehörte', 'gehörtest', 'gehörte', 'gehörten', 'gehörtet', 'gehörten']
+      },
+      reparieren: {
+        present: ['repariere', 'reparierst', 'repariert', 'reparieren', 'repariert', 'reparieren'],
+        past: ['reparierte', 'repariertest', 'reparierte', 'reparierten', 'repariertet', 'reparierten'],
+        subjunctive: ['reparierte', 'repariertest', 'reparierte', 'reparierten', 'repariertet', 'reparierten']
+      },
+      sein: {
+        present: ['bin', 'bist', 'ist', 'sind', 'seid', 'sind'],
+        past: ['war', 'warst', 'war', 'waren', 'wart', 'waren'],
+        subjunctive: ['wäre', 'wärst', 'wäre', 'wären', 'wärt', 'wären']
+      },
+      haben: {
+        present: ['habe', 'hast', 'hat', 'haben', 'habt', 'haben'],
+        past: ['hatte', 'hattest', 'hatte', 'hatten', 'hattet', 'hatten'],
+        subjunctive: ['hätte', 'hättest', 'hätte', 'hätten', 'hättet', 'hätten']
+      },
+      werden: {
+        present: ['werde', 'wirst', 'wird', 'werden', 'werdet', 'werden'],
+        past: ['wurde', 'wurdest', 'wurde', 'wurden', 'wurdet', 'wurden'],
+        subjunctive: ['würde', 'würdest', 'würde', 'würden', 'würdet', 'würden']
+      },
+      dürfen: {
+        present: ['darf', 'darfst', 'darf', 'dürfen', 'dürft', 'dürfen'],
+        past: ['durfte', 'durftest', 'durfte', 'durften', 'durftet', 'durften'],
+        subjunctive: ['dürfte', 'dürftest', 'dürfte', 'dürften', 'dürftet', 'dürften']
+      },
+      können: {
+        present: ['kann', 'kannst', 'kann', 'können', 'könnt', 'können'],
+        past: ['konnte', 'konntest', 'konnte', 'konnten', 'konntet', 'konnten'],
+        subjunctive: ['könnte', 'könntest', 'könnte', 'könnten', 'könntet', 'könnten']
+      },
+      mögen: {
+        present: ['mag', 'magst', 'mag', 'mögen', 'mögt', 'mögen'],
+        past: ['mochte', 'mochtest', 'mochte', 'mochten', 'mochtet', 'mochten'],
+        subjunctive: ['möchte', 'möchtest', 'möchte', 'möchten', 'möchtet', 'möchten']
+      },
+      müssen: {
+        present: ['muss', 'musst', 'muss', 'müssen', 'müsst', 'müssen'],
+        past: ['musste', 'musstest', 'musste', 'mussten', 'musstet', 'mussten'],
+        subjunctive: ['müsste', 'müsstest', 'müsste', 'müssten', 'müsstet', 'müssten']
+      },
+      sollen: {
+        present: ['soll', 'sollst', 'soll', 'sollen', 'sollt', 'sollen'],
+        past: ['sollte', 'solltest', 'sollte', 'sollten', 'solltet', 'sollten'],
+        subjunctive: ['sollte', 'solltest', 'sollte', 'sollten', 'solltet', 'sollten']
+      },
+      wollen: {
+        present: ['will', 'willst', 'will', 'wollen', 'wollt', 'wollen'],
+        past: ['wollte', 'wolltest', 'wollte', 'wollten', 'wolltet', 'wollten'],
+        subjunctive: ['wollte', 'wolltest', 'wollte', 'wollten', 'wolltet', 'wollten']
+      }
+    };
+    const commonNounObjects = ['Kaffee', 'Tee', 'das Licht', 'die Tür', 'die Jacke', 'ein Geschenk', 'das Auto', 'den Vater', 'die Mutter', 'das Kind', 'die Kinder'];
+    const objects = ['das', ...commonNounObjects];
+    const languages = ['Deutsch'];
+    const accusativeNouns = [...commonNounObjects, ...languages];
+    const hobbies = ['Reisen', 'Kochen'];
+    const professions = ['Ingenieur', 'Ingenieurin'];
+    const genitiveAttributes = ['des Vaters', 'der Mutter', 'des Kindes', 'der Eltern'];
+    const nounGenders = {
+      Auto: 'n', Kaffee: 'm', Tee: 'm', Licht: 'n', Tür: 'f', Jacke: 'f', Geschenk: 'n', Deutsch: 'n', Hobbys: 'pl',
+      Vater: 'm', Vaters: 'm', Mutter: 'f', Kind: 'n', Kindes: 'n', Kinder: 'pl', Kindern: 'pl', Eltern: 'pl',
+      Haus: 'n', Häuser: 'pl', Häusern: 'pl', Tisch: 'm', Park: 'm', Freund: 'm', Wand: 'f',
+      Zucker: 'm', Tasse: 'f', Milch: 'f', Essen: 'n', Bahnhof: 'm', Stunde: 'f', Wetters: 'n'
+    };
+    const articleEndings = {
+      Nominativ: { m: '', f: 'e', n: '', pl: 'e' },
+      Akkusativ: { m: 'en', f: 'e', n: '', pl: 'e' },
+      Dativ: { m: 'em', f: 'er', n: 'em', pl: 'en' },
+      Genitiv: { m: 'es', f: 'er', n: 'es', pl: 'er' }
+    };
+    const possessives = ['mein', 'dein', 'sein', 'ihr', 'unser', 'euer', 'Ihr'];
+    const temporalAdverbs = ['gestern', 'heute', 'morgen', 'jetzt', 'später'];
+    const dativeTimePatterns = {
+      einer: ['Stunde', 'Woche'],
+      einem: ['Monat', 'Jahr'],
+      einigen: ['Stunden', 'Wochen', 'Monaten', 'Jahren']
+    };
+    const timeRangePoints = ['8 Uhr', '18 Uhr', 'Montag', 'Freitag', 'Januar', 'Dezember'];
+    const temporalPrepositions = {
+      um: { '': ['Mitternacht'], '8': ['Uhr'] },
+      am: { '': ['Montag', 'Wochenende'] },
+      im: { '': ['Januar', 'Sommer'] },
+      seit: { '': ['gestern'], ...dativeTimePatterns },
+      vor: dativeTimePatterns,
+      in: { ...dativeTimePatterns, 'den letzten': ['Stunden', 'Wochen', 'Monaten', 'Jahren'] },
+      für: {
+        eine: ['Stunde', 'Woche'],
+        einen: ['Monat'],
+        ein: ['Jahr'],
+        einige: ['Stunden', 'Wochen', 'Monate', 'Jahre'],
+        'die letzten': ['Stunden', 'Wochen', 'Monate', 'Jahre']
+      },
+      von: { '': timeRangePoints },
+      bis: { '': ['morgen', 'Montag', 'Freitag', '18 Uhr'] },
+      ab: { '': ['morgen', 'Montag'] }
+    };
+    const frequencyAdverbs = ['immer', 'meistens', 'oft', 'manchmal', 'selten', 'nie'];
+    const prepositionComplements = {
+      in: ['dem Haus', 'das Haus', 'Taipei'],
+      an: ['der Tür', 'die Tür'],
+      auf: ['dem Tisch', 'den Tisch'],
+      über: ['dem Tisch', 'den Tisch'],
+      unter: ['dem Tisch', 'den Tisch'],
+      vor: ['dem Haus', 'das Haus'],
+      hinter: ['dem Haus', 'das Haus'],
+      neben: ['dem Haus', 'das Haus'],
+      zwischen: ['den Häusern', 'die Häuser'],
+      durch: ['den Park'],
+      für: ['meinen Freund'],
+      gegen: ['die Wand'],
+      ohne: ['Zucker'],
+      um: ['das Haus'],
+      aus: ['der Tasse', 'dem Haus', 'Taiwan'],
+      bei: ['meinem Freund'],
+      mit: ['Milch', 'meinem Freund', 'ihr'],
+      nach: ['Berlin', 'dem Essen'],
+      seit: ['einer Stunde'],
+      von: ['meinem Freund'],
+      zu: ['meinem Freund'],
+      gegenüber: ['dem Bahnhof'],
+      wegen: ['des Wetters', ...genitiveAttributes],
+      trotz: ['des Wetters']
+    };
+    const modusOptions = ['Indikativ', 'Konjunktiv II', 'Imperativ'];
+    const tempusOptions = ['Präsens', 'Präteritum', 'Perfekt', 'Plusquamperfekt', 'Futur I'];
+    const genusVerbiOptions = ['Aktiv', 'Passiv'];
+    const conjunctions = {
+      Konjunktionen: ['und', 'oder', 'aber', 'denn', 'sondern'],
+      Subjunktionen: ['weil', 'da', 'damit', 'wenn', 'als', 'während', 'bevor', 'nachdem', 'seit', 'seitdem', 'bis', 'obwohl', 'dass', 'ob'],
+      Konjunktionaladverbien: ['deshalb', 'trotzdem', 'dann', 'außerdem']
+    };
+    const relativePronouns = {
+      Nominativ: ['der', 'die', 'das', { value: 'die:plural', label: 'die (Plural)' }],
+      Akkusativ: ['den', 'die', 'das'],
+      Dativ: ['dem', 'der', 'denen'],
+      Genitiv: ['dessen', 'deren']
+    };
+    const layouts = {
+      Hauptsatz: ['S', 'V', 'Reflexivpronomen', 'Dativ', 'Temporalpräposition', 'Begleiter', 'Temporaladverb', 'Frequenzadverb', 'Präposition', 'Ergänzung', 'O', 'Negation', 'Prädikativ'],
+      Nebensatz: ['Subjunktionen', 'S', 'Reflexivpronomen', 'Dativ', 'Temporalpräposition', 'Begleiter', 'Temporaladverb', 'Frequenzadverb', 'Präposition', 'Ergänzung', 'O', 'Negation', 'Prädikativ', 'V']
+    };
+    const invertedMainLayout = ['V', 'S', ...layouts.Hauptsatz.slice(2)];
+    const branchLayouts = {
+      Konjunktionen: layouts.Hauptsatz,
+      Subjunktionen: layouts.Nebensatz.slice(1),
+      Konjunktionaladverbien: invertedMainLayout,
+      Relativpronomen: ['Relativpronomen', ...layouts.Nebensatz.slice(1)]
+    };
+    const choices = {
+      S: subjects,
+      V: lexicalVerbs.map(infinitiveOption),
+      Reflexivpronomen: [],
+      Dativ: ['mir', 'ihr', 'dem Vater', 'der Mutter', 'dem Kind', 'den Kindern'],
+      O: objects,
+      Prädikativ: ['müde', 'heiß', 'ruhig', 'alt', 'der Vater', 'die Mutter', 'ein Kind', ...professions, ...hobbies],
+      Negation: ['nicht', 'kein'],
+      Temporalpräposition: Object.keys(temporalPrepositions),
+      Begleiter: [],
+      Temporaladverb: temporalAdverbs,
+      Frequenzadverb: frequencyAdverbs,
+      Präposition: Object.keys(prepositionComplements),
+      Ergänzung: [],
+      Relativpronomen: relativePronouns.Nominativ,
+      Subjunktionen: conjunctions.Subjunktionen
+    };
+    const clauseSubjects = new WeakMap();
+
+    function finiteSubject(words, verbBeforeSubject = words.verbBeforeSubject) {
+      if (words.sharedSubject) return words.sharedSubject();
+      if (words.Kasus?.value === 'Nominativ') return words.Relativpronomen.value;
+      const first = words.S.value;
+      const second = words.subjectPair.secondValue();
+      if (!first || !second) return first;
+      // For alternatives, use the subject nearest the finite verb.
+      if (words.subjectPair.join.value === 'oder') return verbBeforeSubject ? first : second;
+      const people = [first, second];
+      if (people.includes('ich') || people.includes('wir')) return 'wir';
+      if (people.includes('du') || people.includes('ihr')) return 'ihr';
+      return 'sie:plural';
+    }
+
+    function infinitiveOption(verb) {
+      return { value: verb, label: verb };
+    }
+
+    function participleOption(verb) {
+      return { value: verb, label: separableVerbs[verb]?.participle || baseParticiples[verb] };
+    }
+
+    function isIntransitive(verb) {
+      return ['sein', 'arbeiten', 'kommen', 'wohnen'].includes(verb) || dativeOnlyVerbs.includes(verb) || Boolean(separableVerbs[verb]?.intransitive);
+    }
+
+    function perfectAuxiliary(verb, reflexive) {
+      if (reflexive) return 'haben';
+      return ['sein', 'kommen'].includes(verb) ? 'sein' : separableVerbs[verb]?.auxiliary || 'haben';
+    }
+
+    function connectPredicative(select) {
+      const details = document.createElement('span');
+      select.addEventListener('change', () => {
+        details.replaceChildren();
+        if (select.value === 'alt') {
+          const ages = Array.from({ length: 120 }, (_, index) => {
+            const years = index + 1;
+            return { value: String(years), label: years + (years === 1 ? ' Jahr' : ' Jahre') };
+          });
+          details.append(createSelect('Alter', ages), ' ');
+          select.before(details);
+        } else if (professions.includes(select.value)) {
+          details.append(' ', createSelect('Zusatz', ['von Beruf']));
+          select.after(details);
+        } else if (hobbies.includes(select.value)) {
+          const join = createSelect('＋', ['und', 'oder']);
+          join.setAttribute('aria-label', 'und / oder (Prädikativ)');
+          const second = createSelect('Hobby', hobbies.filter(hobby => hobby !== select.value));
+          second.hidden = second.disabled = true;
+          join.addEventListener('change', () => {
+            second.hidden = second.disabled = !join.value;
+            if (second.disabled) second.value = '';
+          });
+          details.append(' ', join, ' ', second);
+          select.after(details);
+        }
+      });
+      return verb => {
+        select.disabled = select.parentNode.hidden = verb !== 'sein';
+        if (select.disabled && select.value) {
+          select.value = '';
+          details.replaceChildren();
+        }
+      };
+    }
+
+    function updateReflexive(select, lemma, subject, object, relativeCase = '') {
+      const visible = Boolean(subject) && reflexiveClothingVerbs.includes(lemma) && relativeCase !== 'Dativ';
+      const active = visible && select.value === 'reflexiv';
+      if (object) {
+        const items = active ? (lemma === 'umziehen' ? [] : clothingObjects) : lemma === 'sprechen' ? languages : objects;
+        setOptions(object, 'O', items);
+      }
+      const hasClothingObject = lemma !== 'umziehen' && (clothingObjects.includes(object?.value) || relativeCase === 'Akkusativ');
+      const kasus = hasClothingObject ? 'Dativ' : 'Akkusativ';
+      const form = reflexivePronouns[kasus][personIndex(subject)];
+      setOptions(select, 'Reflexivpronomen', visible ? [{ value: 'reflexiv', label: form }] : []);
+      select.disabled = select.parentNode.hidden = !visible;
+      return active;
+    }
+
+    function markPart(field, part) {
+      const names = { S: 'Subjekt', V: 'Verb', O: 'Objekt' };
+      field.setAttribute('data-part', part);
+      field.setAttribute('role', 'group');
+      field.setAttribute('aria-label', names[part] ?? part);
+      return field;
+    }
+
+    function selectField(select, separator = ' ＋ ', part) {
+      const field = document.createElement('span');
+      if (part) markPart(field, part);
+      field.append(separator, select);
+      return field;
+    }
+
+    function nounWord(phrase) {
+      return phrase.split(' ').at(-1);
+    }
+
+    function inflectArticle(stem, kasus, gender) {
+      const ending = articleEndings[kasus][gender];
+      return (stem === 'euer' && ending ? 'eur' : stem) + ending;
+    }
+
+    function connectNounPhrase(head, role, getCase, allowsArticle = () => true) {
+      const article = createSelect('Possessivartikel', []);
+      const genitive = createSelect('Genitiv', genitiveAttributes);
+      const genitiveArticle = createSelect('Possessivartikel', []);
+      article.setAttribute('aria-label', 'Possessivartikel (' + role + ')');
+      genitive.setAttribute('aria-label', 'Genitiv (' + role + ')');
+      genitiveArticle.setAttribute('aria-label', 'Possessivartikel (Genitiv, ' + role + ')');
+      head.before(article, ' ');
+      head.after(' ', genitiveArticle, ' ', genitive);
+      let bareOption;
+      let previousLabel;
+      let amount;
+
+      function updateArticle(menu, kasus, gender) {
+        menu.hidden = menu.disabled = !gender;
+        if (gender) {
+          setOptions(menu, 'Possessivartikel', possessives.map(value => ({ value, label: inflectArticle(value, kasus, gender) })));
+        } else {
+          menu.value = '';
+        }
+      }
+
+      function update() {
+        if (bareOption) {
+          bareOption.textContent = previousLabel;
+          bareOption = null;
+        }
+        const word = nounWord(head.value);
+        const gender = !head.disabled && nounGenders[word];
+        updateArticle(article, getCase(), gender);
+        if (!allowsArticle()) article.hidden = article.disabled = true;
+        const language = languages.includes(head.value);
+        if (language && !amount) {
+          amount = createSelect('Mengenangabe', ['ein bisschen']);
+          amount.setAttribute('aria-label', 'Mengenangabe (' + role + ')');
+          head.before(amount, ' ');
+        }
+        if (amount) {
+          amount.hidden = amount.disabled = !language || head.disabled || !allowsArticle() || Boolean(article.value);
+          if (amount.disabled) amount.value = '';
+          if (amount.value) article.hidden = article.disabled = true;
+        }
+        if (!article.disabled && article.value) {
+          bareOption = Array.from(head.options).find(option => option.value === head.value);
+          previousLabel = bareOption.textContent;
+          bareOption.textContent = word;
+        }
+        genitive.hidden = genitive.disabled = !gender;
+        if (!gender) genitive.value = '';
+        updateArticle(genitiveArticle, 'Genitiv', nounGenders[nounWord(genitive.value)]);
+        setOptions(genitive, 'Genitiv', genitiveAttributes.map(value => ({
+          value, label: genitiveArticle.value && value === genitive.value ? nounWord(value) : value
+        })));
+      }
+      head.parentNode.addEventListener('change', update);
+      update();
+      return update;
+    }
+
+    function connectNounPair(head, role, getCase, allowsArticle = () => true) {
+      const updateFirst = connectNounPhrase(head, role, getCase, allowsArticle);
+      const join = createSelect('＋', ['und', 'oder']);
+      join.setAttribute('aria-label', 'und / oder (' + role + ')');
+      const secondRole = role + ' 2';
+      const second = createSelect(secondRole, []);
+      const secondField = selectField(second, ' ');
+      head.parentNode.append(' ', join, secondField);
+      const updateSecond = connectNounPhrase(second, secondRole, getCase, allowsArticle);
+
+      function update() {
+        updateFirst();
+        join.hidden = join.disabled = head.disabled || !head.value;
+        if (join.disabled) join.value = '';
+        secondField.hidden = second.disabled = !join.value;
+        const kasus = getCase();
+        const label = kasus === 'Nominativ' ? 'S 2' : kasus === 'Dativ' ? 'Dativ 2' : 'O 2';
+        const items = second.disabled ? [] : Array.from(head.options).filter(option => option.value).map(option => {
+          const value = option.value;
+          const word = nounWord(value);
+          let text = option.textContent;
+          if (nounGenders[word]) {
+            // The first selector may display a bare noun after a separate article.
+            text = value === 'Das Auto' ? 'das Auto' : value;
+            if (!allowsArticle()) {
+              text = kasus === 'Akkusativ' ? inflectArticle('kein', kasus, nounGenders[word]) + ' ' + word : word;
+            }
+          }
+          return { value, label: text };
+        });
+        setOptions(second, label, items);
+        updateSecond();
+      }
+      head.addEventListener('change', update);
+      join.addEventListener('change', update);
+      update();
+      function secondValue() {
+        if (head.disabled || !head.value || !join.value || !second.value) return '';
+        return Array.from(head.options).some(option => option.value === second.value) ? second.value : '';
+      }
+      return { update, join, secondValue, controls: [join, second] };
+    }
+
+    function connectVerbPair(container, getFirst, buildSecond, label = 'V') {
+      const join = createSelect('＋', ['und', 'oder']);
+      join.setAttribute('aria-label', 'und / oder (' + label + ')');
+      const joinField = selectField(join, ' ');
+      let group;
+      let refresh;
+
+      function update() {
+        const first = getFirst();
+        joinField.hidden = join.disabled = first.disabled || !first.value;
+        if (join.disabled) join.value = '';
+        if (!join.value) {
+          if (group) group.remove();
+          group = null;
+          refresh = null;
+          if (first.nextElementSibling !== joinField) first.after(joinField);
+          return;
+        }
+        // Read the conjunction after the first verb's objects and complete verb bracket.
+        if (!group) {
+          group = document.createElement('span');
+          group.setAttribute('role', 'group');
+          group.setAttribute('aria-label', label + ' 2');
+          container.append(joinField, group);
+          refresh = buildSecond(group);
+        } else {
+          if (container.lastElementChild !== group) container.append(joinField, group);
+          refresh();
+        }
+      }
+      join.addEventListener('change', update);
+      return update;
+    }
+
+    function connectFiniteVerbs(fields, words, subordinate, buildGrammar) {
+      if (words.sharedSubject) return;
+      return connectVerbPair(fields, () => words.V, group => {
+        const argumentsLayout = ['Reflexivpronomen', 'Dativ', 'O', 'Negation', 'Prädikativ'];
+        const keys = subordinate ? [...argumentsLayout, 'V'] : ['V', ...argumentsLayout];
+        const second = appendFields(group, keys, () => finiteSubject(words));
+        return buildGrammar(group, second);
+      });
+    }
+
+    function updateNegation(negation, object, endOfMiddleField = object.parentNode, prep) {
+      const nounOptions = Array.from(object.options).filter(option => accusativeNouns.includes(option.value));
+      const noun = accusativeNouns.includes(object.value) ? nounWord(object.value) : '';
+      const allowsKein = !object.disabled && nounOptions.length > 0 && (!object.value || noun);
+      const article = { value: 'kein', label: negation.value === 'kein' && noun ? inflectArticle('kein', 'Akkusativ', nounGenders[noun]) : 'kein' };
+      setOptions(negation, 'Negation', allowsKein ? ['nicht', article] : ['nicht']);
+      const field = negation.parentNode;
+      if (negation.value === 'kein') {
+        setOptions(object, 'O', nounOptions.map(({ value }) => ({ value, label: nounWord(value) })));
+        object.before(field);
+      } else if (negation.value === 'nicht' && prep?.value && !noun) {
+        prep.parentNode.before(field);
+      } else {
+        endOfMiddleField.after(field);
+      }
+    }
+
+    function appendZuInfinitive(container) {
+      const select = createSelect('Infinitiv mit zu', ['zu']);
+      const verb = createSelect('V', verbStems);
+      verb.setAttribute('aria-label', 'V (zu-Infinitiv)');
+      const prefix = createSelect('Präfix', []);
+      prefix.setAttribute('aria-label', 'Präfix (zu-Infinitiv)');
+      const combined = createSelect('V', []);
+      combined.setAttribute('aria-label', 'V (mit zu)');
+      const dative = createSelect('Dativ', choices.Dativ);
+      dative.setAttribute('aria-label', 'Dativ (zu-Infinitiv)');
+      const dativeField = selectField(dative, ' ', 'O');
+      const prefixField = document.createElement('span');
+      prefixField.append(prefix, ' ＋ ');
+      const verbField = document.createElement('span');
+      verbField.append(' ＋ ', verb);
+      const wrapper = document.createElement('span');
+      wrapper.setAttribute('data-zu-group', '');
+      const reflexive = createSelect('Reflexivpronomen', []);
+      reflexive.setAttribute('aria-label', 'Reflexivpronomen (zu-Infinitiv)');
+      const object = createSelect('O', objects);
+      object.setAttribute('aria-label', 'O (zu-Infinitiv)');
+      const negation = createSelect('Negation', choices.Negation);
+      negation.setAttribute('aria-label', 'Negation (zu-Infinitiv)');
+      const predicative = createSelect('Prädikativ', choices.Prädikativ);
+      predicative.setAttribute('aria-label', 'Prädikativ (zu-Infinitiv)');
+      const updatePredicative = connectPredicative(predicative);
+      const verbGroup = markPart(document.createElement('span'), 'V');
+      verbGroup.append(prefixField, select, verbField, combined);
+      wrapper.append(selectField(reflexive, ' ', 'O'), dativeField, selectField(object, ' ', 'O'), selectField(negation), selectField(predicative, ' ', 'Prädikativ'), ' ＋ ', verbGroup);
+      const objectPair = connectNounPair(object, 'O, zu-Infinitiv', () => 'Akkusativ', () => negation.value !== 'kein');
+      const dativePair = connectNounPair(dative, 'Dativ, zu-Infinitiv', () => 'Dativ');
+      let sharedSubject = '';
+      const updatePair = connectVerbPair(wrapper, () => combined.disabled ? verb : combined, group =>
+        appendInfinitivePredicate(group, () => sharedSubject, null, null, true), 'zu-Infinitiv');
+      container.append(wrapper);
+      select.addEventListener('change', () => {
+        verb.value = '';
+        prefix.value = '';
+      });
+      verb.addEventListener('change', () => { prefix.value = ''; });
+      combined.addEventListener('change', () => {
+        // Choosing V again reopens the separate fields for editing.
+        if (!combined.value) prefix.value = '';
+      });
+      return {
+        selects: [select, verb, prefix, combined, reflexive, object, negation],
+        update(lemma, subject, allowed = true) {
+          sharedSubject = subject;
+          const visible = allowed && zuInfinitiveGovernors.includes(lemma);
+          wrapper.hidden = !visible;
+          if (!visible) select.value = '';
+          const active = visible && select.value === 'zu';
+          if (!active) {
+            verb.value = '';
+            prefix.value = '';
+          }
+          dativeField.hidden = !dativeOnlyVerbs.includes(verb.value);
+          dative.disabled = dativeField.hidden;
+          if (dative.disabled) dative.value = '';
+          const prefixes = active ? prefixFamilies[verb.value] || [] : [];
+          setOptions(prefix, 'Präfix', prefixes);
+          const infinitive = prefix.value + verb.value;
+          updatePredicative(infinitive);
+          updateReflexive(reflexive, infinitive, subject, object);
+          object.disabled = !active || !verb.value || isIntransitive(infinitive) || infinitive === 'steigen';
+          if (object.disabled) object.value = '';
+          negation.disabled = negation.parentNode.hidden = !active || !verb.value;
+          if (negation.disabled) negation.value = '';
+          updateNegation(negation, object);
+          object.parentNode.hidden = object.disabled;
+          objectPair.update();
+          dativePair.update();
+          const joined = prefix.value ? `${prefix.value}zu${verb.value}` : '';
+          setOptions(combined, 'V', joined ? [joined] : []);
+          if (joined) combined.value = joined;
+          select.hidden = Boolean(joined);
+          select.disabled = !visible || Boolean(joined);
+          verbField.hidden = !active || Boolean(joined);
+          verb.disabled = verbField.hidden;
+          prefixField.hidden = !active || !prefixes.length || Boolean(joined);
+          prefix.disabled = prefixField.hidden;
+          combined.hidden = !joined;
+          combined.disabled = !joined;
+          updatePair();
+          // Keep this separate infinitive group after the complete governing verb cluster.
+          container.append(wrapper);
+          return active;
+        }
+      };
+    }
+
+    function personIndex(subject) {
+      return { ich: 0, du: 1, wir: 3, ihr: 4, 'sie:plural': 5, Sie: 5, 'die:plural': 5 }[subject]
+        ?? (nounGenders[nounWord(subject)] === 'pl' ? 5 : 2);
+    }
+
+    function createSelect(label, items) {
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', label);
+      setOptions(select, label, items);
+      return select;
+    }
+
+    function createSetting(label, items) {
+      const select = createSelect(label, items);
+      select.setAttribute('data-setting', '');
+      return select;
+    }
+
+    function setOptions(select, label, items) {
+      const previous = select.value;
+      select.replaceChildren();
+      const placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = label;
+      select.append(placeholder);
+      for (const item of items) {
+        const entry = typeof item === 'string' ? { value: item, label: item } : item;
+        const option = document.createElement('option');
+        option.value = entry.value;
+        option.textContent = entry.label;
+        select.append(option);
+      }
+      select.value = Array.from(select.options).some(option => option.value === previous) ? previous : '';
+    }
+
+    function finiteForm(verb, modus, tempus, subject, joined = false) {
+      const person = personIndex(subject);
+      const form = modus === 'Konjunktiv II' ? 'subjunctive'
+        : ['Präteritum', 'Plusquamperfekt'].includes(tempus) ? 'past' : 'present';
+      const data = separableVerbs[verb];
+      return (joined && data ? data.prefix : '') + verbForms[data?.stem || verb][form][person];
+    }
+
+    function appendGrammarControls(container, subordinate) {
+      const modus = createSetting('Modus', subordinate ? modusOptions.filter(value => value !== 'Imperativ') : modusOptions);
+      const tempus = createSetting('Tempus', tempusOptions);
+      const genusVerbi = createSetting('Genus Verbi', genusVerbiOptions);
+      for (const select of [modus, tempus, genusVerbi]) container.append(' ', select);
+      return [modus, tempus, genusVerbi];
+    }
+
+    function addGrammar(fields, words, modus, tempus, genusVerbi, subordinate = false) {
+      const updatePredicative = connectPredicative(words.Prädikativ);
+      const tailVerb = createSelect('V', lexicalVerbs.map(infinitiveOption));
+      tailVerb.setAttribute('aria-label', 'V (Infinitiv)');
+      const participle = createSelect('Partizip II', lexicalVerbs.map(participleOption));
+      const werden = createSelect('werden', ['worden']);
+      const modal = createSelect('Modalverb', modalVerbs);
+      const prefix = createSelect('Präfix', []);
+      const finiteField = words.V.parentNode;
+      const verbGroup = markPart(document.createElement('span'), 'V');
+      fields.append(verbGroup);
+      const extraFields = [tailVerb, participle, werden, modal, prefix].map(select => {
+        const wrapper = selectField(select, ' ');
+        verbGroup.append(wrapper);
+        return { wrapper, select };
+      });
+      const zuInfinitive = appendZuInfinitive(fields);
+      const fieldAfterVerb = finiteField.nextElementSibling;
+      if (!subordinate) markPart(finiteField, 'V');
+      let selectedModal = '';
+      let availableVerbs = lexicalVerbs;
+      let negativeCommand = false;
+      const updatePair = connectFiniteVerbs(fields, words, subordinate, (group, second) =>
+        addGrammar(group, second, modus, tempus, genusVerbi, subordinate));
+
+      function updateRelativeCase() {
+        const role = words.Kasus.value;
+        const relativeField = words.Relativpronomen.parentNode;
+        const subjectField = words.S.parentNode;
+        if (role === 'Genitiv') {
+          // In "dessen Auto", the relative determiner belongs inside the subject phrase.
+          for (const attribute of ['data-part', 'role', 'aria-label']) relativeField.removeAttribute(attribute);
+          if (relativeField.parentNode !== subjectField) subjectField.prepend(relativeField);
+        } else {
+          if (relativeField.parentNode === subjectField) subjectField.before(relativeField);
+          markPart(relativeField, role === 'Nominativ' ? 'S' : 'O');
+        }
+        setOptions(words.Relativpronomen, 'Relativpronomen', relativePronouns[role]);
+        // In "dessen Auto mir gefällt", dessen determines the subject noun.
+        setOptions(words.S, 'S', role === 'Genitiv' ? nounSubjects.map(value => ({ value, label: nounWord(value) })) : subjects);
+        words.S.disabled = words.S.parentNode.hidden = role === 'Nominativ';
+        words.subjectPair.update();
+        setOptions(genusVerbi, 'Genus Verbi', role === 'Akkusativ' ? ['Aktiv'] : genusVerbiOptions);
+        availableVerbs = lexicalVerbs.filter(verb => {
+          if (role === 'Dativ') return dativeVerbs.includes(verb);
+          if (role === 'Akkusativ') return !isIntransitive(verb);
+          return true;
+        });
+        setOptions(tailVerb, 'V', availableVerbs);
+        if (words.V.value.startsWith('main:') && !availableVerbs.includes(words.V.value.slice(5))) {
+          words.V.value = '';
+        }
+      }
+
+      function showField(index, visible) {
+        const { wrapper, select } = extraFields[index];
+        wrapper.hidden = !visible;
+        select.disabled = !visible;
+        if (!visible) select.value = '';
+      }
+
+      function updateGrammar() {
+        const imperative = modus.value === 'Imperativ';
+        const subjunctive = modus.value === 'Konjunktiv II';
+        const tense = tempus.value || 'Präsens';
+        const passive = !imperative && genusVerbi.value === 'Passiv';
+        const perfect = !imperative && ['Perfekt', 'Plusquamperfekt'].includes(tense);
+        const future = !imperative && tense === 'Futur I';
+        const modalAtEnd = perfect || future;
+        if (imperative) selectedModal = '';
+        const allowedParticiples = availableVerbs.filter(verb => !passive || !isIntransitive(verb));
+        setOptions(participle, 'Partizip II', allowedParticiples.map(participleOption));
+
+        const root = words.V.value.startsWith('main:') ? words.V.value.slice(5) : imperative ? words.V.value : '';
+        const needsPrefix = Boolean(!subordinate && prefixFamilies[root] && !imperative && !passive && !selectedModal && !perfect && !future);
+        const prefixes = needsPrefix ? prefixFamilies[root] : [];
+        setOptions(prefix, 'Präfix', prefixes);
+        if (prefixes.length && !prefix.value) prefix.value = prefixes[0];
+        const hasModal = Boolean(selectedModal);
+        const needsInfinitive = !imperative && !passive &&
+          (hasModal || future || (!perfect && subjunctive && words.V.value === 'aux:werden'));
+        const needsParticiple = !imperative && (passive || (perfect && !hasModal));
+        const lemma = needsParticiple ? participle.value : needsInfinitive ? tailVerb.value
+          : needsPrefix ? prefix.value + root : root;
+
+        genusVerbi.hidden = imperative;
+        genusVerbi.disabled = imperative;
+        tempus.disabled = imperative;
+
+        const subject = finiteSubject(words);
+        const reflexive = updateReflexive(words.Reflexivpronomen, passive || imperative ? '' : lemma, subject, words.O, words.Kasus?.value);
+        function entry(verb, kind) {
+          return {
+            value: `${kind}:${verb}`,
+            label: finiteForm(verb, modus.value, tense, subject, subordinate)
+          };
+        }
+
+        let options;
+        let forcedAuxiliary = '';
+        if (imperative) {
+          // Preserve the existing imperative exercise; modal verbs have no imperative here.
+          options = lexicalVerbs.map(infinitiveOption);
+        } else if (perfect) {
+          forcedAuxiliary = selectedModal ? 'haben' : passive ? 'sein' : perfectAuxiliary(lemma, reflexive);
+          options = [entry(forcedAuxiliary, 'aux')];
+        } else if (future) {
+          forcedAuxiliary = 'werden';
+          options = [entry('werden', 'aux')];
+        } else {
+          const mainVerbs = subordinate ? availableVerbs : verbStems;
+          options = passive ? [entry('werden', 'aux')]
+            : subjunctive ? [...['haben', 'werden'].map(verb => entry(verb, 'aux')), ...mainVerbs.map(verb => entry(verb, 'main'))]
+            : mainVerbs.map(verb => entry(verb, 'main'));
+          options.push(...modalVerbs.map(verb => entry(verb, 'modal')));
+        }
+        setOptions(words.V, words.sharedSubject ? 'V 2' : 'V', options);
+        if (forcedAuxiliary) words.V.value = `aux:${forcedAuxiliary}`;
+        if (selectedModal && !modalAtEnd) words.V.value = `modal:${selectedModal}`;
+        const finiteVerb = words.V.value.split(':')[1];
+        const canAsk = !subordinate && !imperative && finiteVerb && (lemma || (!needsInfinitive && !needsParticiple));
+        words.V.setAttribute('data-question-form', canAsk ? finiteForm(finiteVerb, modus.value, tense, finiteSubject(words, true)) : '');
+
+        const needsWerden = passive && (hasModal || perfect || future);
+        const werdenForm = perfect && !hasModal ? 'worden' : 'werden';
+        setOptions(werden, 'werden', [werdenForm]);
+        if (needsWerden) werden.value = werdenForm;
+        showField(0, needsInfinitive);
+        showField(1, needsParticiple);
+        showField(2, needsWerden);
+        showField(3, modalAtEnd);
+        if (modalAtEnd) modal.value = selectedModal;
+
+        showField(4, needsPrefix);
+        verbGroup.hidden = !subordinate && extraFields.every(({ wrapper }) => wrapper.hidden);
+        if (subordinate) {
+          // Modal clusters: haben must precede the infinitives; future werden uses this order too.
+          if (modalAtEnd && hasModal) extraFields[0].wrapper.before(finiteField);
+          else verbGroup.append(finiteField);
+        }
+        const relativeObject = words.Kasus?.value === 'Akkusativ';
+        const hasZuInfinitive = zuInfinitive.update(lemma, subject, !imperative && !passive && !relativeObject);
+        updatePredicative(lemma);
+        updateDative(words, lemma, reflexive);
+        words.O.parentNode.hidden = relativeObject || passive || isIntransitive(lemma) || hasZuInfinitive || (!!words.sharedSubject && !lemma);
+        words.O.disabled = words.O.parentNode.hidden;
+        if (words.O.disabled) words.O.value = '';
+        positionObject(words);
+        // The imperative exercise uses infinitival commands, e.g. "Nicht einsteigen!"
+        const infinitiveCommand = imperative && Boolean(words.sharedSubject || words.Negation.value || lemma === 'sein');
+        if (infinitiveCommand !== negativeCommand) {
+          negativeCommand = infinitiveCommand;
+          if (words.S) words.S.disabled = words.S.parentNode.hidden = negativeCommand;
+          if (negativeCommand) fields.append(words.V.parentNode);
+          else fieldAfterVerb.before(words.V.parentNode);
+        }
+        words.updateNouns();
+        updatePair?.();
+      }
+
+      function updateTempus() {
+        const previous = tempus.value;
+        if (modus.value === 'Konjunktiv II') {
+          setOptions(tempus, 'Tempus', [
+            { value: 'Präsens', label: 'Gegenwart / Zukunft' },
+            { value: 'Perfekt', label: 'Vergangenheit (Perfekt)' }
+          ]);
+          if (previous) tempus.value = ['Präteritum', 'Perfekt', 'Plusquamperfekt'].includes(previous)
+            ? 'Perfekt' : 'Präsens';
+        } else {
+          setOptions(tempus, 'Tempus', tempusOptions);
+        }
+        updateGrammar();
+      }
+
+      words.V.addEventListener('change', () => {
+        if (modal.disabled) {
+          selectedModal = words.V.value.startsWith('modal:') ? words.V.value.slice(6) : '';
+        }
+        updateGrammar();
+      });
+      modal.addEventListener('change', () => {
+        selectedModal = modal.value;
+        updateGrammar();
+      });
+      if (!words.sharedSubject) {
+        modus.addEventListener('change', updateTempus);
+        tempus.addEventListener('change', updateGrammar);
+        genusVerbi.addEventListener('change', updateGrammar);
+      }
+      if (words.Kasus) {
+        words.Kasus.addEventListener('change', () => {
+          updateRelativeCase();
+          updateGrammar();
+        });
+        words.Relativpronomen.addEventListener('change', updateGrammar);
+        updateRelativeCase();
+      }
+      words.S?.addEventListener('change', updateGrammar);
+      for (const select of [words.O, words.Negation, words.Reflexivpronomen, tailVerb, participle, prefix, ...zuInfinitive.selects]) select.addEventListener('change', updateGrammar);
+      for (const select of [...(words.subjectPair?.controls || []), ...words.objectPair.controls]) select.addEventListener('change', updateGrammar);
+      updateGrammar();
+      return updateGrammar;
+    }
+
+    function addBasicGrammar(container, words, subordinate) {
+      const updatePredicative = connectPredicative(words.Prädikativ);
+      const prefix = createSelect('Präfix', []);
+      markPart(words.V.parentNode, 'V');
+      const prefixField = selectField(prefix, ' ', 'V');
+      container.append(prefixField);
+      const zuInfinitive = appendZuInfinitive(container);
+      const updatePair = connectFiniteVerbs(container, words, subordinate, (group, second) =>
+        addBasicGrammar(group, second, subordinate));
+
+      function update() {
+        const subject = finiteSubject(words);
+        setOptions(words.V, words.sharedSubject ? 'V 2' : 'V', (subordinate ? lexicalVerbs : verbStems).map(verb => ({
+          value: verb,
+          label: finiteForm(verb, 'Indikativ', 'Präsens', subject, subordinate)
+        })));
+        const root = words.V.value;
+        const needsPrefix = Boolean(prefixFamilies[root] && !subordinate);
+        prefixField.hidden = !needsPrefix;
+        prefix.disabled = !needsPrefix;
+        const prefixes = needsPrefix ? prefixFamilies[root] : [];
+        setOptions(prefix, 'Präfix', prefixes);
+        if (prefixes.length && !prefix.value) prefix.value = prefixes[0];
+        const lemma = needsPrefix ? prefix.value + root : root;
+        const hasZuInfinitive = zuInfinitive.update(lemma, subject);
+        updatePredicative(lemma);
+        const reflexive = updateReflexive(words.Reflexivpronomen, lemma, subject, words.O);
+        updateDative(words, lemma, reflexive);
+        words.O.parentNode.hidden = isIntransitive(lemma) || hasZuInfinitive || (!!words.sharedSubject && !lemma);
+        words.O.disabled = words.O.parentNode.hidden;
+        if (words.O.disabled) words.O.value = '';
+        positionObject(words);
+        words.updateNouns();
+        updatePair?.();
+      }
+      words.S?.addEventListener('change', update);
+      words.V.addEventListener('change', update);
+      words.O.addEventListener('change', update);
+      words.Negation.addEventListener('change', update);
+      words.Reflexivpronomen.addEventListener('change', update);
+      for (const select of [...(words.subjectPair?.controls || []), ...words.objectPair.controls]) select.addEventListener('change', update);
+      prefix.addEventListener('change', update);
+      for (const select of zuInfinitive.selects) select.addEventListener('change', update);
+      update();
+      return update;
+    }
+
+    function appendInfinitivsatz(detail) {
+      const tempus = createSetting('Tempus', ['Präsens', 'Perfekt']);
+      const voice = createSetting('Genus Verbi', genusVerbiOptions);
+      const introducer = createSelect('Einleitungswort', ['um', 'ohne', 'statt', 'anstatt', 'als', 'außer']);
+      detail.append(' ', tempus, ' ', voice, ' ： ', introducer);
+      let subject = '';
+      const refresh = appendInfinitivePredicate(detail, () => subject, tempus, voice);
+      tempus.addEventListener('change', refresh);
+      voice.addEventListener('change', refresh);
+      clauseSubjects.set(detail, inherited => {
+        if (inherited !== subject) {
+          subject = inherited;
+          refresh();
+        }
+        return subject;
+      });
+    }
+
+    function appendInfinitivePredicate(detail, getSubject, tempus, voice, second = false) {
+      const reflexive = createSelect('Reflexivpronomen', []);
+      const prep = createSelect('Präposition', Object.keys(prepositionComplements));
+      const complement = createSelect('Ergänzung', []);
+      const complementField = document.createElement('span');
+      complementField.append(' ', complement);
+      const object = createSelect('O', objects);
+      const negation = createSelect('Negation', choices.Negation);
+      const predicative = createSelect('Prädikativ', choices.Prädikativ);
+      if (second) predicative.setAttribute('aria-label', 'Prädikativ (V 2)');
+      const updatePredicative = connectPredicative(predicative);
+      const zu = document.createElement('span');
+      zu.textContent = 'zu ＋ ';
+      const verbLabel = second ? 'V 2' : 'V';
+      const verb = createSelect(verbLabel, []);
+      verb.setAttribute('data-verb', '');
+      const ending = document.createElement('span');
+      const verbGroup = markPart(document.createElement('span'), 'V');
+      verbGroup.append(zu, verb, ending);
+      detail.append(selectField(reflexive, ' ', 'O'), selectField(prep), complementField, selectField(object, ' ', 'O'), selectField(negation), selectField(predicative, ' ', 'Prädikativ'), ' ＋ ', verbGroup);
+      connectPreposition(prep, complement);
+      const objectPair = connectNounPair(object, second ? 'Infinitivsatz (V 2)' : 'Infinitivsatz', () => dativeOnlyVerbs.includes(verb.value) ? 'Dativ' : 'Akkusativ', () => negation.value !== 'kein');
+      const updatePair = !second && connectVerbPair(detail, () => verb, group =>
+        appendInfinitivePredicate(group, getSubject, tempus, voice, true));
+
+      function updateEnding() {
+        const lemma = verb.value;
+        const passive = voice?.value === 'Passiv';
+        const perfect = tempus?.value === 'Perfekt';
+        const dative = dativeOnlyVerbs.includes(lemma);
+        updatePredicative(lemma);
+        const reflexiveActive = updateReflexive(reflexive, passive ? '' : lemma, getSubject(), dative ? null : object);
+        zu.hidden = perfect || passive || Boolean(separableVerbs[lemma]);
+        const auxiliary = passive ? (perfect ? 'worden zu sein' : 'zu werden')
+          : perfect ? 'zu ' + perfectAuxiliary(lemma, reflexiveActive) : '';
+        ending.textContent = lemma && auxiliary ? ' ' + auxiliary : '';
+        verb.setAttribute('data-before-word', zu.hidden ? '' : 'zu');
+        verb.setAttribute('data-after-word', auxiliary);
+        const objectCase = dative ? 'Dativ' : 'O';
+        object.setAttribute('aria-label', second ? objectCase + ' (V 2)' : objectCase);
+        if (dative) setOptions(object, objectCase, choices.Dativ);
+        object.disabled = object.parentNode.hidden = passive || (!dative && isIntransitive(lemma));
+        if (object.disabled) object.value = '';
+        const coordinated = Boolean(objectPair.secondValue());
+        const pronoun = object.value && !coordinated && !nounGenders[nounWord(object.value)];
+        if (pronoun) prep.parentNode.before(object.parentNode);
+        else complementField.after(object.parentNode);
+        updateNegation(negation, object, pronoun ? complementField : object.parentNode, coordinated ? null : prep);
+        objectPair.update();
+        if (updatePair) updatePair();
+      }
+
+      function updateVerbs() {
+        const passive = voice?.value === 'Passiv';
+        const verbs = lexicalVerbs.filter(lemma => !passive || !isIntransitive(lemma));
+        const items = verbs.map(lemma => {
+          if (passive || tempus?.value === 'Perfekt') return participleOption(lemma);
+          const parts = separableVerbs[lemma];
+          return parts ? { value: lemma, label: parts.prefix + 'zu' + parts.stem } : infinitiveOption(lemma);
+        });
+        setOptions(verb, verbLabel, items);
+        updateEnding();
+      }
+      verb.addEventListener('change', updateEnding);
+      reflexive.addEventListener('change', updateEnding);
+      object.addEventListener('change', updateEnding);
+      for (const select of objectPair.controls) select.addEventListener('change', updateEnding);
+      negation.addEventListener('change', updateEnding);
+      prep.addEventListener('change', updateEnding);
+      updateVerbs();
+      return updateVerbs;
+    }
+
+    function branchMarker(depth) {
+      return '\u2003'.repeat(depth) + '└ ';
+    }
+
+    function appendSatzChoice(container, depth) {
+      const line = document.createElement('div');
+      const category = createSetting('Satz', [...Object.keys(branchLayouts), 'Infinitivsatz']);
+      const detail = document.createElement('span');
+      line.append(branchMarker(depth), category, detail);
+      container.append(line);
+
+      category.addEventListener('change', () => {
+        line.setAttribute('data-clause', category.value);
+        detail.replaceChildren();
+        clauseSubjects.delete(detail);
+        if (!category.value) {
+          while (line.nextElementSibling) line.nextElementSibling.remove();
+          return;
+        }
+        if (category.value === 'Infinitivsatz') {
+          appendInfinitivsatz(detail);
+        } else {
+          appendFiniteBranch(detail, category.value);
+        }
+        if (!line.nextElementSibling) appendSatzChoice(container, depth + 1);
+      });
+    }
+
+    function appendFiniteBranch(detail, category) {
+      const relative = category === 'Relativpronomen';
+      const subordinate = category === 'Subjunktionen' || relative;
+      const grammar = subordinate ? appendGrammarControls(detail, true) : null;
+      let kasus;
+      if (relative) {
+        kasus = createSetting('Kasus', Object.keys(relativePronouns));
+        kasus.options[0].disabled = true;
+        kasus.value = 'Nominativ';
+        detail.append(' ', kasus, ' ： ');
+      } else {
+        detail.append(' ： ', createSelect('Satz', conjunctions[category]), ' ＋ ');
+      }
+      const words = appendFields(detail, branchLayouts[category]);
+      if (relative) words.Kasus = kasus;
+      if (subordinate) addGrammar(detail, words, ...grammar, true);
+      else addBasicGrammar(detail, words, false);
+    }
+
+    function addRow() {
+      const row = document.createElement('div');
+      const line = document.createElement('div');
+      const type = createSetting('—', Object.keys(layouts));
+      type.setAttribute('aria-label', 'Satztyp');
+      const fields = document.createElement('span');
+      const branch = document.createElement('div');
+      line.append(type, fields);
+      row.append(line, branch);
+      document.getElementById('sentences').append(row);
+
+      type.addEventListener('change', () => {
+        line.setAttribute('data-clause', type.value);
+        fields.replaceChildren();
+        branch.replaceChildren();
+        if (!type.value) return;
+        const subordinate = type.value === 'Nebensatz';
+        const grammar = appendGrammarControls(fields, subordinate);
+        fields.append(' ： ');
+        const words = appendFields(fields, layouts[type.value]);
+        addGrammar(fields, words, ...grammar, subordinate);
+        if (subordinate) {
+          const mainLine = document.createElement('div');
+          mainLine.setAttribute('data-clause', 'Hauptsatz');
+          branch.append(mainLine);
+          mainLine.append(branchMarker(1) + 'Hauptsatz');
+          const mainGrammar = appendGrammarControls(mainLine, false);
+          mainLine.append(' ： ');
+          const mainWords = appendFields(mainLine, invertedMainLayout);
+          addGrammar(mainLine, mainWords, ...mainGrammar);
+        }
+        appendSatzChoice(branch, subordinate ? 2 : 1);
+      });
+      // An infinitive clause takes its implied subject from the preceding clause.
+      row.addEventListener('change', () => {
+        if (!type.value) return;
+        let subject = clauseSubjects.get(fields)();
+        for (const line of branch.children) {
+          const readSubject = clauseSubjects.get(line) || clauseSubjects.get(line.lastElementChild);
+          if (readSubject) subject = readSubject(subject);
+        }
+      });
+      type.focus();
+    }
+
+    function updateTimeOptions(words) {
+      const patterns = temporalPrepositions[words.Temporalpräposition.value];
+      const range = words.Temporalpräposition.value === 'von';
+      const modifiers = range ? timeRangePoints : patterns ? Object.keys(patterns).filter(Boolean) : [];
+      words.Begleiter.setAttribute('aria-label', range ? 'Beginn' : 'Begleiter');
+      setOptions(words.Begleiter, range ? 'Beginn' : modifiers.length ? 'Begleiter' : '—', modifiers);
+      words.Begleiter.parentNode.hidden = !patterns;
+      words.Begleiter.disabled = !modifiers.length;
+      if (words.Begleiter.disabled) words.Begleiter.value = '';
+      words.timeRangeSeparator.hidden = !range;
+      const options = range ? timeRangePoints : patterns ? patterns[words.Begleiter.value] || [] : temporalAdverbs;
+      const label = range ? 'Ende' : patterns ? 'Zeitangabe' : 'Temporaladverb';
+      words.Temporaladverb.setAttribute('aria-label', label);
+      words.Temporaladverb.setAttribute('data-before-word', range ? 'bis' : '');
+      setOptions(words.Temporaladverb, label, options);
+      words.Temporaladverb.disabled = !options.length;
+    }
+
+    function connectPreposition(prep, complement) {
+      function complementCase() {
+        if (['wegen', 'trotz'].includes(prep.value)) return 'Genitiv';
+        if (['aus', 'bei', 'mit', 'nach', 'seit', 'von', 'zu', 'gegenüber'].includes(prep.value)) return 'Dativ';
+        // Two-way prepositions already offer distinct accusative and dative phrases.
+        const phrase = complement.value;
+        const dativePlural = phrase.startsWith('den ') && nounGenders[nounWord(phrase)] === 'pl';
+        return /^(dem|der) /.test(phrase) || dativePlural ? 'Dativ' : 'Akkusativ';
+      }
+      const updateNoun = connectNounPhrase(complement, 'Ergänzung', complementCase);
+      function updateComplement() {
+        const options = prepositionComplements[prep.value] || [];
+        setOptions(complement, 'Ergänzung', options);
+        complement.parentNode.hidden = !options.length;
+        complement.disabled = !options.length;
+        updateNoun();
+      }
+      prep.addEventListener('change', updateComplement);
+      updateComplement();
+    }
+
+    function updateDative(words, lemma, reflexive) {
+      const visible = !reflexive && words.Kasus?.value !== 'Dativ' && dativeVerbs.includes(lemma);
+      words.Dativ.parentNode.hidden = !visible;
+      words.Dativ.disabled = !visible;
+      // Keep the dative while a tense/voice change awaits a new lexical verb selection.
+      if (lemma && !visible) words.Dativ.value = '';
+    }
+
+    function positionObject(words) {
+      if (!words.Präposition) {
+        updateNegation(words.Negation, words.O);
+        return;
+      }
+      // Use neutral word order: the pronoun precedes the time fields; nouns follow them.
+      const coordinated = Boolean(words.objectPair.secondValue());
+      const pronoun = words.O.value === 'das' && !coordinated;
+      if (pronoun) {
+        words.Temporalpräposition.parentNode.before(words.O.parentNode);
+      } else {
+        words.Ergänzung.parentNode.after(words.O.parentNode);
+      }
+      const endOfMiddleField = pronoun ? words.Ergänzung.parentNode : words.O.parentNode;
+      updateNegation(words.Negation, words.O, endOfMiddleField, coordinated ? null : words.Präposition);
+    }
+
+    function appendFields(container, keys, sharedSubject) {
+      const selects = { sharedSubject, verbBeforeSubject: keys.indexOf('V') < keys.indexOf('S') };
+      const role = key => sharedSubject ? key + ' (V 2)' : key;
+      const parts = { S: 'S', O: 'O', Dativ: 'O', Reflexivpronomen: 'O', Prädikativ: 'Prädikativ' };
+      keys.forEach((key, index) => {
+        const separator = parts[key] || ['V', 'Relativpronomen', 'Begleiter', 'Temporaladverb', 'Ergänzung'].includes(key) ? ' ' : ' ＋ ';
+        selects[key] = createSelect(key, choices[key]);
+        if (sharedSubject) selects[key].setAttribute('aria-label', key === 'V' ? 'V 2' : role(key));
+        container.append(selectField(selects[key], index ? separator : '', parts[key]));
+      });
+      if (selects.S) selects.subjectPair = connectNounPair(selects.S, 'S', () => 'Nominativ', () => selects.Kasus?.value !== 'Genitiv');
+      selects.V.setAttribute('data-verb', '');
+      const dativePair = connectNounPair(selects.Dativ, role('Dativ'), () => 'Dativ');
+      selects.objectPair = connectNounPair(selects.O, role('O'), () => 'Akkusativ', () => selects.Negation.value !== 'kein');
+      selects.updateNouns = () => {
+        selects.subjectPair?.update();
+        dativePair.update();
+        selects.objectPair.update();
+      };
+      if (!sharedSubject) {
+        selects.timeRangeSeparator = document.createElement('span');
+        selects.timeRangeSeparator.textContent = ' bis';
+        selects.Begleiter.parentNode.append(selects.timeRangeSeparator);
+        selects.Temporalpräposition.addEventListener('change', () => updateTimeOptions(selects));
+        selects.Begleiter.addEventListener('change', () => updateTimeOptions(selects));
+        connectPreposition(selects.Präposition, selects.Ergänzung);
+        selects.Präposition.addEventListener('change', () => positionObject(selects));
+        updateTimeOptions(selects);
+        clauseSubjects.set(container, () => finiteSubject(selects));
+      }
+      return selects;
+    }
+
+    function clauseText(words) {
+      let text = '';
+      let previousInfinitive = null;
+      for (const select of words) {
+        const word = select.selectedOptions[0].textContent.replace(/ \(Plural\)$/, '').replace(/^Das Auto$/, 'das Auto');
+        const infinitive = select.closest('[data-zu-group]');
+        if (text) text += infinitive === previousInfinitive ? ' ' : ', ';
+        text += [select.dataset.beforeWord, word, select.dataset.afterWord].filter(Boolean).join(' ');
+        previousInfinitive = infinitive;
+      }
+      return text;
+    }
+
+    function capitalize(text) {
+      return text.charAt(0).toLocaleUpperCase('de') + text.slice(1);
+    }
+
+    function mainQuestions(main, clauses) {
+      const { line, words } = main;
+      const finite = line.querySelector('select[data-question-form]');
+      const subject = line.querySelector('select[aria-label="S"]');
+      if (!finite?.dataset.questionForm || !words.includes(subject)) return [];
+
+      // A leading subordinate clause follows the main clause in the question.
+      const index = clauses.indexOf(main);
+      const following = clauses.slice(index + 1);
+      const nextMain = following.findIndex(c => ['Konjunktionen', 'Konjunktionaladverbien'].includes(c.kind));
+      const dependents = nextMain < 0 ? following : following.slice(0, nextMain);
+      const context = [...dependents, ...clauses.slice(0, index)];
+      if (context.some(c => !c.hasVerb)) return [];
+      const suffix = context.map(c => ', ' + c.text).join('');
+
+      const rest = words.filter(select => select !== finite);
+      const verb = finite.dataset.questionForm;
+      const questions = ['→ ' + capitalize(verb) + ' ' + clauseText(rest) + suffix + '?'];
+      const dative = line.querySelector('select[aria-label="Dativ"]');
+      if (words.includes(dative)) {
+        // Ask about the whole noun phrase, including articles and coordinated recipients.
+        const join = rest.findIndex(select => select.getAttribute('aria-label') === 'und / oder (V)');
+        const predicate = join < 0 ? rest : rest.slice(0, join);
+        const others = predicate.filter(select => !dative.parentElement.contains(select));
+        // A relative clause may describe the recipient that "wem" replaces.
+        const keepContext = join < 0 && !context.some(c => c.kind === 'Relativpronomen');
+        questions.push('→ Wem ' + verb + ' ' + clauseText(others) + (keepContext ? suffix : '') + '?');
+      }
+      return questions;
+    }
+
+    function sentenceText(row) {
+      const clauses = [];
+      let sentence = '';
+      for (const line of row.querySelectorAll('[data-clause]')) {
+        const words = Array.from(line.querySelectorAll('select:enabled:not([data-setting])'))
+          .filter(select => select.value && !select.closest('[hidden]'));
+        if (!words.length) continue;
+        const kind = line.dataset.clause;
+        const text = clauseText(words);
+        const hasVerb = words.some(select => select.hasAttribute('data-verb'));
+        clauses.push({ line, kind, words, text, hasVerb });
+        if (sentence) sentence += kind === 'Konjunktionen' && ['und', 'oder'].includes(words[0].value) ? ' ' : ', ';
+        sentence += text;
+      }
+      if (!clauses.length) return '';
+      const main = clauses.find(c => c.kind === 'Hauptsatz');
+      const command = main?.line.querySelector('select[aria-label="Modus"]')?.value === 'Imperativ';
+      const punctuation = clauses.at(-1).hasVerb ? (command ? '!' : '.') : '';
+      const statement = capitalize(sentence) + punctuation;
+      return [statement, ...(main && !command ? mainQuestions(main, clauses) : [])].join('\n');
+    }
+
+    const sentences = document.getElementById('sentences');
+    sentences.addEventListener('change', () => {
+      document.getElementById('preview').value = Array.from(sentences.children, sentenceText).filter(Boolean).join('\n');
+    });
+    document.getElementById('add').addEventListener('click', addRow);
+  </script>
+</body>
+</html>
